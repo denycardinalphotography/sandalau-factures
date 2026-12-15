@@ -144,7 +144,7 @@ dialog p{margin-top:8px}
 
   <section id="v-historique" hidden>
     <div class="rang"><h2 style="flex:1">Factures archivées</h2><button class="btn" id="hDossier">Ouvrir le dossier Drive</button></div>
-    <div class="filtres"><input id="hQ" type="search" placeholder="Fournisseur, numéro, montant" aria-label="Chercher une facture"><select id="hA" aria-label="Année"></select><select id="hM" aria-label="Mois"></select></div>
+    <div class="filtres"><input id="hQ" type="search" placeholder="Fournisseur, numéro, montant" aria-label="Chercher une facture"><select id="hA" aria-label="Année"></select><select id="hM" aria-label="Période"></select></div>
     <p id="hTotal" class="doux" style="margin-top:12px"></p>
     <div id="hListe"></div>
   </section>
@@ -408,7 +408,7 @@ return{lire,verifier,taxesDe,montants,dateDe,simple};
 
 </script>
 <script>
-const APP='0.1.3',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const APP='0.2.1',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const garde={lire(k){try{return localStorage.getItem('sandalau-factures-'+k)}catch(e){return null}},mettre(k,v){try{v===null?localStorage.removeItem('sandalau-factures-'+k):localStorage.setItem('sandalau-factures-'+k,v)}catch(e){}}};
 const argent=x=>x===null||x===undefined?'':(x<0?'-':'')+Math.abs(x).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+,)/g,' ');
@@ -561,7 +561,7 @@ function dessiner(){
   if(d.etat==='attente'||d.etat==='lecture'){D.innerHTML='<p>Lecture de la facture en cours. Ça peut prendre quelques secondes.</p><p style="margin-top:12px"><button class="btn" id="bRetirer0">Retirer ce document</button></p>';$('bRetirer0').onclick=()=>retirer(d);return}
   if(d.etat==='fait'){
     const r=d.res;
-    D.innerHTML=`<div class="avis ok"><p>${r.inscrite?`Dépense inscrite à la ligne ${r.ligne}`:'Document archivé, sans nouvelle ligne de dépense'}</p><p>${esc(r.fournisseur)}, ${dateFr(r.date)}, ${argent(r.total)} $</p><small>${esc(r.nom)}</small><div class="rang"><a href="${esc(r.url)}" target="_blank" rel="noopener">Voir le document dans Drive</a><a href="${esc(etat.feuilleUrl)}" target="_blank" rel="noopener">Voir la feuille</a></div></div><p style="margin-top:12px"><button class="btn" id="bVider">Effacer les factures terminées de la liste</button></p>`;
+    D.innerHTML=`<div class="avis ok"><p>${r.inscrite?`Dépense inscrite à la ligne ${r.ligne}`:'Document archivé, sans nouvelle ligne de dépense'}</p><p>${esc(r.fournisseur)}, ${dateFr(r.date)}, ${argent(r.total)} $</p><small>${esc(r.nom)}</small>${r.lienRate?`<small>L’œil n’a pas pu être ajouté dans la feuille : ${esc(r.lienRate)}</small>`:''}<div class="rang"><a href="${esc(r.url)}" target="_blank" rel="noopener">Voir le document dans Drive</a><a href="${esc(etat.feuilleUrl)}" target="_blank" rel="noopener">Voir la feuille</a></div></div><p style="margin-top:12px"><button class="btn" id="bVider">Vider l’écran</button></p><p class="doux" style="margin-top:6px">Tes factures restent enregistrées.</p>`;
     $('bVider').onclick=()=>{docs=docs.filter(x=>x.etat!=='fait');actif=docs[0]||null;dessiner()};return;
   }
   const f=d.f,ch=(k,lab,cl,inp)=>`<label class="ch ${cl}" data-k="${k}"><span>${lab}</span>${inp}<em></em></label>`;
@@ -686,13 +686,14 @@ async function chargerHisto(){
   if(!histo){$('hListe').innerHTML='<p>Chargement…</p>';try{histo=(await api('historique')).factures}catch(e){$('hListe').innerHTML=`<p>${esc(e.message)}</p>`;return}}
   const an=auj().slice(0,4),ans=[...new Set([an,...histo.map(x=>x.date.slice(0,4))])].sort().reverse(),av=$('hA').value;
   $('hA').innerHTML=ans.map(a=>`<option>${a}</option>`).join('');$('hA').value=ans.includes(av)?av:an;
-  if(!$('hM').options.length)$('hM').innerHTML='<option value="">Toute l’année</option>'+MOISN.map((m,i)=>`<option value="${String(i+1).padStart(2,'0')}">${m}</option>`).join('');
+  if(!$('hM').options.length)$('hM').innerHTML='<option value="">Toute l’année</option><optgroup label="Trimestres">'+['janvier à mars','avril à juin','juillet à septembre','octobre à décembre'].map((t,i)=>`<option value="T${i+1}">T${i+1}, ${t}</option>`).join('')+'</optgroup><optgroup label="Mois">'+MOISN.map((m,i)=>`<option value="${String(i+1).padStart(2,'0')}">${m}</option>`).join('')+'</optgroup>';
   listeHisto();
 }
 function listeHisto(){
-  const q=Analyse.simple($('hQ').value).trim(),p=$('hA').value+'-'+$('hM').value;
-  const l=(histo||[]).filter(x=>x.date.startsWith(p)&&(!q||Analyse.simple([x.fournisseur,x.numero,x.description,x.categorie,argent(x.total),x.total].join(' ')).includes(q))).sort((a,b)=>a.date<b.date?1:-1);
-  $('hTotal').textContent=l.length?`${l.length} document${l.length>1?'s':''}, total de ${argent(l.reduce((s,x)=>s+x.total,0))} $`:'';
+  const q=Analyse.simple($('hQ').value).trim(),an=$('hA').value,pe=$('hM').value,dans=d=>d.slice(0,4)===an&&(!pe||(pe[0]==='T'?Math.ceil(+d.slice(5,7)/3)===+pe[1]:d.slice(5,7)===pe));
+  const l=(histo||[]).filter(x=>dans(x.date)&&(!q||Analyse.simple([x.fournisseur,x.numero,x.description,x.categorie,argent(x.total),x.total].join(' ')).includes(q))).sort((a,b)=>a.date<b.date?1:-1);
+  const som=k=>argent(Math.round(l.reduce((s,x)=>s+(x[k]||0),0)*100)/100);
+  $('hTotal').textContent=l.length?`${l.length} document${l.length>1?'s':''}. Avant taxes ${som('avant')} $, TPS ${som('tps')} $, TVQ ${som('tvq')} $, total ${som('total')} $. Seulement les factures archivées ici : le total de toutes tes dépenses est dans ta feuille.`:'';
   $('hListe').innerHTML=l.map(x=>`<a href="${esc(x.url)}" target="_blank" rel="noopener"><span class="dt">${esc(x.date)}</span><span>${esc(x.fournisseur)}</span><span class="mt">${argent(x.total)} $</span><small>${esc(x.categorie)}. ${x.inscrite?'Ligne '+x.ligne:'Document archivé seulement'}</small></a>`).join('')||`<p>${q?'Aucune facture ne correspond à ta recherche.':'Aucune facture archivée pour cette période.'}</p>`;
 }
 $('hQ').oninput=$('hA').onchange=$('hM').onchange=listeHisto;
