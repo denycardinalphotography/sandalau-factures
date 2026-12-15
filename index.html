@@ -67,7 +67,7 @@ main{max-width:1320px;margin:0 auto;padding:16px}
 @media(min-width:800px){#travail{grid-template-columns:minmax(0,1fr) minmax(380px,460px);align-items:start}#gauche{position:sticky;top:80px}#apercu{max-height:calc(100vh - 230px);min-height:320px}}
 .champs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
 .ch{grid-column:1/-1;display:block}
-.ch.d{grid-column:span 3}.ch.t{grid-column:span 2}
+.ch.d{grid-column:span 3}.ch.t{grid-column:span 2}.champs:not(.repas) [data-k=pourboire]{display:none}.champs.repas [data-k=total],.champs.repas [data-k=devise],.champs.repas [data-k=paiement]{grid-column:span 3}
 .ch>span{display:block;font-size:14px;font-weight:500;margin-bottom:4px}
 .ch input,.ch select{width:100%;height:46px;border-radius:8px;border:1px solid var(--ligne);background:var(--champ);padding:0 12px;-webkit-appearance:none;appearance:none}
 .ch select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%238aa' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:32px}
@@ -259,7 +259,7 @@ function dateDuNom(n){const m=/(?:^|\D)(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?!\
 function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
   const L=String(texte||'').split(/\r?\n/).map(t=>({t:t.replace(/\t/g,' '),s:simple(t)})).filter(l=>l.t.trim());
   const tout=L.map(l=>l.s).join('\n'),toutMots=' '+mots(texte)+' ';
-  const f={date:'',fournisseur:'',numero:'',description:'',categorie:'',avant:null,tps:null,tvq:null,total:null,devise:'',paiement:''},d={},info=[];
+  const f={date:'',fournisseur:'',numero:'',description:'',categorie:'',avant:null,tps:null,tvq:null,pourboire:null,total:null,devise:'',paiement:''},d={},info=[];
   if(!L.length)return{f,doutes:d,info,vide:true};
 
   // Date
@@ -344,8 +344,11 @@ function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
     const i=L.findIndex(l=>/(visa|mastercard|interac|debit|amex|montant|amount|achat|purchase)/.test(l.s)&&montants(l.t).length);
     if(i>=0){tot=montants(L[i].t).pop();d.total='Total déduit de la ligne de paiement, à vérifier'}
   }
+  // Pourboire lu : s'il n'est pas compris dans le total imprimé, il s'ajoute au total payé.
+  if(tip!==null&&tip<=0)tip=null;
+  if(tip!==null&&tot!==null&&tient(sous,tps,tvq,tot)){tot=r2(tot+tip);d.total='Total de la facture plus le pourboire, à vérifier'}
   if(sous===null&&tot!==null){
-    sous=r2(tot-(tps||0)-(tvq||0));
+    sous=r2(tot-(tps||0)-(tvq||0)-(tip||0));
     calcule=true;
     if(taxes&&(tps===null||tvq===null))d.avant='À vérifier : une taxe n’a pas été lue';
     else d.avant=tps!==null||tvq!==null?'Calculé : total moins les taxes':'Aucune taxe lue : égal au total';
@@ -353,13 +356,12 @@ function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
   if(taxes){if(tps===null)d.tps=R.tps.test(tout)?'TPS mentionnée, montant non lu':'Pas de TPS lue';if(tvq===null)d.tvq=R.tvq.test(tout)?'TVQ mentionnée, montant non lu':'Pas de TVQ lue'}
   if(tot===null)d.total='Total non lu';
   if(sous===null)d.avant='Montant non lu';
-  Object.assign(f,{avant:sous,tps,tvq,total:tot});
-  if(tip)info.push('Un pourboire de '+tip.toFixed(2).replace('.',',')+' $ apparaît sur la facture.');
+  Object.assign(f,{avant:sous,tps,tvq,pourboire:tip,total:tot});
   if(R.tvh.test(tout)&&!R.tvq.test(tout))info.push('La facture montre de la TVH (autre province). Ta feuille n’a pas de colonne pour elle : vérifie avec ton comptable comment l’inscrire.');
 
   // Remboursement
   if(R.retour.test(tout)||(tot!==null&&tot<0)){
-    ['avant','tps','tvq','total'].forEach(k=>{if(f[k]!==null)f[k]=-Math.abs(f[k])});
+    ['avant','tps','tvq','pourboire','total'].forEach(k=>{if(f[k]!==null)f[k]=-Math.abs(f[k])});
     f.remboursement=true;
     if(!(tot<0))d.remboursement='Le mot « remboursement » ou « crédit » a été lu, à confirmer';
   }
@@ -390,7 +392,7 @@ function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
 function verifier(f){
   const n=k=>f[k]===null||f[k]===undefined?0:f[k],res=[];
   if(f.avant===null||f.total===null)return[{niveau:'ecart',t:'Il manque le montant avant taxes ou le total.'}];
-  const e=c(f.total)-c(n('avant'))-c(n('tps'))-c(n('tvq'));
+  const e=c(f.total)-c(n('avant'))-c(n('tps'))-c(n('tvq'))-c(n('pourboire'));
   if(e)res.push({niveau:'ecart',cents:e,t:'Écart de '+(Math.abs(e)/100).toFixed(2).replace('.',',')+' $ entre le total et la somme des montants.'});
   const T=f.avant*.05,Q=f.avant*.09975,tol=.03;
   if(!n('tps')&&!n('tvq'))res.push({niveau:'note',t:'Aucune taxe sur cette facture.'});
@@ -408,7 +410,7 @@ return{lire,verifier,taxesDe,montants,dateDe,simple};
 
 </script>
 <script>
-const APP='0.2.2',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const APP='0.3',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const garde={lire(k){try{return localStorage.getItem('sandalau-factures-'+k)}catch(e){return null}},mettre(k,v){try{v===null?localStorage.removeItem('sandalau-factures-'+k):localStorage.setItem('sandalau-factures-'+k,v)}catch(e){}}};
 const argent=x=>x===null||x===undefined?'':(x<0?'-':'')+Math.abs(x).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+,)/g,' ');
@@ -488,7 +490,8 @@ async function traiter(){
   }
   enCours=false;
 }
-const videF=()=>({date:'',fournisseur:'',numero:'',description:'',categorie:'',avant:null,tps:null,tvq:null,total:null,devise:'CAD',paiement:''});
+const MONT=['avant','tps','tvq','pourboire','total'];
+const videF=()=>({date:'',fournisseur:'',numero:'',description:'',categorie:'',avant:null,tps:null,tvq:null,pourboire:null,total:null,devise:'CAD',paiement:''});
 const charger=u=>new Promise((ok,ko)=>{if(document.querySelector(`script[src="${u}"]`))return ok();const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=()=>{s.remove();ko(new Error('Un outil de lecture n’a pas pu être chargé. Vérifie Internet.'))};document.head.append(s)});
 const b64=b=>new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(r.result.slice(r.result.indexOf(',')+1));r.onerror=()=>ko(new Error('Le fichier n’a pas pu être lu.'));r.readAsDataURL(b)});
 const image=b=>new Promise((ok,ko)=>{const u=URL.createObjectURL(b),i=new Image();i.onload=()=>ok(i);i.onerror=()=>{URL.revokeObjectURL(u);ko(new Error('Cette image ne peut pas être ouverte.'))};i.src=u});
@@ -582,33 +585,46 @@ function dessiner(){
       ${ch('categorie','Catégorie','',`<select id="f-categorie"><option value="">Choisir…</option>${(etat?etat.categories:[]).map(c=>`<option${c===f.categorie?' selected':''}>${esc(c)}</option>`).join('')}</select>`)}
       ${ch('description','Description','',`<input id="f-description" autocomplete="off" value="${esc(f.description)}">`)}
       ${ch('avant','Avant taxes','t',mt('avant'))}${ch('tps','TPS','t',mt('tps'))}${ch('tvq','TVQ','t',mt('tvq'))}
-      ${ch('total','Total payé','t',mt('total'))}
+      ${ch('pourboire','Pourboire','d',mt('pourboire'))}${ch('total','Total payé','t',mt('total'))}
       ${ch('devise','Devise','t',`<select id="f-devise">${['CAD','USD','EUR'].map(x=>`<option${x===f.devise?' selected':''}>${x}</option>`).join('')}</select>`)}
       ${ch('paiement','Paiement','t',`<select id="f-paiement"><option value=""></option>${['Visa','Mastercard','American Express','Interac','PayPal','Apple Pay','Comptant','Chèque','Virement'].map(x=>`<option${x===f.paiement?' selected':''}>${x}</option>`).join('')}</select>`)}
     </div>
     <div id="change"></div><div id="verif"></div>
-    <p class="doux" id="sera"></p>
+    <p class="doux" id="seraP"></p><p class="doux" id="sera"></p>
     ${d.texte?`<details class="doux"><summary style="min-height:32px;cursor:pointer">Voir le texte lu sur la facture</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px">${esc(d.texte)}</pre></details>`:''}
     <div id="actions"><button class="btn p" id="bOk">Valider et enregistrer</button><button type="button" class="btn" id="bRetirer">Retirer</button></div>
   </form>`;
-  for(const k of['date','numero','fournisseur','categorie','description','avant','tps','tvq','total','devise','paiement']){
-    const i=$('f-'+k),argentK=['avant','tps','tvq','total'].includes(k);
+  for(const k of['date','numero','fournisseur','categorie','description','avant','tps','tvq','pourboire','total','devise','paiement']){
+    const i=$('f-'+k),argentK=MONT.includes(k);
     const poser=()=>{f[k]=argentK?nombre(i.value):i.value.trim();delete d.doutes[k];
       if(k==='fournisseur'){const h=etat&&etat.fournisseurs[f.fournisseur];if(h){if(!f.categorie&&etat.categories.includes(h.cat)){f.categorie=h.cat;$('f-categorie').value=h.cat;delete d.doutes.categorie}if(!f.description&&h.desc){f.description=h.desc;$('f-description').value=h.desc;delete d.doutes.description}}}
       d.forcer=false;
       // Tant que « Avant taxes » est calculé par l'application, il suit les taxes et le total.
       if(k==='avant')d.calcule=false;
-      else if(d.calcule&&argentK&&f.total!==null&&![f.total,f.tps,f.tvq].some(Number.isNaN)){f.avant=Math.round((f.total-(f.tps||0)-(f.tvq||0))*100)/100;$('f-avant').value=argent(f.avant);d.doutes.avant='Calculé : total moins les taxes'}
-      rafraichir();if(['date','fournisseur','numero','avant','tps','tvq'].includes(k)){clearTimeout(d.tD);d.tD=setTimeout(()=>chercherDoublons(d),700)}};
-    i.oninput=poser;if(argentK)remplacer(i);if(argentK)i.onblur=()=>{if(f[k]!==null&&!isNaN(f[k]))i.value=argent(f[k])};
+      else if(k==='pourboire')poserPourboire(d,f.pourboire);
+      else if(d.calcule&&argentK&&f.total!==null&&![f.total,f.tps,f.tvq].some(Number.isNaN)){f.avant=Math.round((f.total-(f.tps||0)-(f.tvq||0)-(f.pourboire||0))*100)/100;$('f-avant').value=argent(f.avant);d.doutes.avant='Calculé : total moins les taxes'}
+      rafraichir();if(['date','fournisseur','numero','avant','tps','tvq','pourboire'].includes(k)){clearTimeout(d.tD);d.tD=setTimeout(()=>chercherDoublons(d),700)}};
+    i.oninput=poser;if(k==='pourboire')i.addEventListener('focus',()=>{d.baseP={avant:f.avant,total:f.total,pourboire:f.pourboire}});if(argentK)remplacer(i);if(argentK)i.onblur=()=>{if(f[k]!==null&&!isNaN(f[k]))i.value=argent(f[k])};
   }
-  $('sens').querySelectorAll('button').forEach(b=>b.onclick=()=>{const s=+b.dataset.s;for(const k of['avant','tps','tvq','total'])if(f[k]){f[k]=s*Math.abs(f[k]);$('f-'+k).value=argent(f[k])}f.remboursement=s<0;delete d.doutes.remboursement;rafraichir();chercherDoublons(d)});
+  $('sens').querySelectorAll('button').forEach(b=>b.onclick=()=>{const s=+b.dataset.s;for(const k of MONT)if(f[k]){f[k]=s*Math.abs(f[k]);$('f-'+k).value=argent(f[k])}f.remboursement=s<0;delete d.doutes.remboursement;rafraichir();chercherDoublons(d)});
   $('bRetirer').onclick=()=>retirer(d);if($('bRelire'))$('bRelire').onclick=()=>{d.panne='';d.vues=[];d.etat='attente';dessiner();traiter()};
   $('fiche').onsubmit=e=>{e.preventDefault();enregistrer(d,true)};
   rafraichir();
 }
+/** Le pourboire n'est pas taxable. Si les taxes vont déjà avec « Avant taxes », il s'ajoute au total; sinon, il était compris dans « Avant taxes » et on l'en sort. */
+function poserPourboire(d,v){
+  const f=d.f,b=d.baseP||{avant:f.avant,total:f.total,pourboire:null};
+  if(Number.isNaN(v)||[b.avant,b.total,f.tps,f.tvq].some(Number.isNaN)||b.avant===null||b.total===null)return;
+  const c=x=>Math.round((x||0)*100),egal=c(b.total)===c(b.avant)+c(f.tps)+c(f.tvq)+c(b.pourboire),delta=c(v)-c(b.pourboire);
+  f.avant=b.avant;f.total=b.total;
+  if(egal&&delta){
+    const taxesOk=!(f.tps||f.tvq)||(Math.abs(b.avant*.05-(f.tps||0))<=.03&&Math.abs(b.avant*.09975-(f.tvq||0))<=.03);
+    if(taxesOk)f.total=(c(b.total)+delta)/100;else f.avant=(c(b.avant)-delta)/100;
+  }
+  $('f-avant').value=argent(f.avant);$('f-total').value=argent(f.total);d.calcule=false;delete d.doutes.avant;
+}
 async function retirer(d){if(d.etat!=='attente'&&!await demander('Retirer ce document?','Il quittera la liste sans être enregistré. Ton fichier d’origine reste où il est.','Retirer'))return;if(d.etat==='envoi')return;const i=docs.indexOf(d);docs.splice(i,1);if(actif===d)actif=docs[i]||docs[i-1]||null;dessiner()}
-const descFinale=f=>{let s=f.description;const p=[];if(f.original)p.push(f.original);if(f.numero&&!Analyse.simple(s).includes(Analyse.simple(f.numero)))p.push('facture '+f.numero);return s+(p.length?` (${p.join(', ')})`:'')};
+const descFinale=f=>{let s=f.description;const p=[];if(f.original)p.push(f.original);if(f.pourboire)p.push('pourboire '+argent(f.pourboire)+' $');if(f.numero&&!Analyse.simple(s).includes(Analyse.simple(f.numero)))p.push('facture '+f.numero);return s+(p.length?` (${p.join(', ')})`:'')};
 function rafraichir(){
   const d=actif,f=d.f;if(!$('fiche'))return;
   document.querySelectorAll('#fiche .champs .ch[data-k]').forEach(l=>{const m=d.doutes[l.dataset.k]||(Number.isNaN(f[l.dataset.k])?'Montant non valide':'');l.classList.toggle('doute',!!m);l.querySelector('em').textContent=m});
@@ -620,16 +636,22 @@ function rafraichir(){
   const C=$('change');
   if(f.devise!=='CAD'){if(!C.firstChild||C.dataset.d!==f.devise+f.date){C.dataset.d=f.devise+f.date;C.innerHTML=`<div class="avis dbl"><p>Cette facture est en ${f.devise}. Ta feuille est en dollars canadiens.</p><label class="ch"><span>Taux de change (1 ${f.devise} = ? $ CA)</span><input id="taux" inputmode="decimal" autocomplete="off"></label><small id="tauxS">Recherche du taux de la Banque du Canada…</small><div class="rang"><button type="button" class="btn p" id="bConv">Convertir en $ CA</button></div></div>`;chercherTaux(f);remplacer($('taux'));$('bConv').onclick=()=>convertir(d)}}else{C.innerHTML='';C.dataset.d=''}
   // Concordance
-  const pas=['avant','tps','tvq','total'].some(k=>Number.isNaN(f[k])),V=pas?[{niveau:'ecart',t:'Un montant n’est pas valide.'}]:Analyse.verifier(f),e=V.find(x=>x.cents),niv=V.some(x=>x.niveau==='ecart')?'ecart':V[0].niveau;
+  const pas=MONT.some(k=>Number.isNaN(f[k])),V=pas?[{niveau:'ecart',t:'Un montant n’est pas valide.'}]:Analyse.verifier(f),e=V.find(x=>x.cents),niv=V.some(x=>x.niveau==='ecart')?'ecart':V[0].niveau;
   // Proposition de taxes, seulement si la facture en mentionne et que les montants affichés ne concordent pas.
-  let sug=null;if(!pas&&f.total&&f.devise==='CAD'&&(f.tps||f.tvq||d.doutes.tps||d.doutes.tvq)&&niv!=='ok'){const p=Analyse.taxesDe(f.total);if(Math.abs((f.tps||0)-p.tps)>.021||Math.abs((f.tvq||0)-p.tvq)>.021)sug=p}
-  $('verif').innerHTML=`<div class="avis ${niv}">${V.map(x=>`<p>${esc(x.t)}</p>`).join('')}${d.info.map(x=>`<small>${esc(x)}</small>`).join('')}${d.doutes.remboursement?`<small>${esc(d.doutes.remboursement)}</small>`:''}${e?`<small>La feuille additionne avant taxes + TPS + TVQ. Si les taxes et le total sont bons, c’est le montant avant taxes qu’il faut corriger.</small><div class="rang"><button type="button" class="btn" id="bEcart">Mettre « Avant taxes » à ${argent(Math.round(f.avant*100+e.cents)/100)} $</button></div>`:''}${sug?`<small>Si tout est taxable, un total de ${argent(f.total)} $ donne : avant taxes ${argent(sug.avant)}, TPS ${argent(sug.tps)}, TVQ ${argent(sug.tvq)}.</small><div class="rang"><button type="button" class="btn" id="bTaxes">Utiliser ces montants</button></div>`:''}</div>`;
+  let sug=null;if(!pas&&f.total&&f.devise==='CAD'&&(f.tps||f.tvq||d.doutes.tps||d.doutes.tvq)&&niv!=='ok'){const p=Analyse.taxesDe(f.total-(f.pourboire||0));if(Math.abs((f.tps||0)-p.tps)>.021||Math.abs((f.tvq||0)-p.tvq)>.021)sug=p}
+  // Écart qui ressemble à un pourboire : le total payé dépasse la facture.
+  const tip=e&&e.cents*(f.total<0?-1:1)>0&&!f.pourboire&&!/^(Essence|Logiciels|Assurances|Frais|Téléphone)/.test(f.categorie)?e.cents/100:0;
+  document.querySelector('#fiche .champs').classList.toggle('repas',/repas/i.test(f.categorie)||!!f.pourboire);
+  if(tip)sug=null;
+  $('verif').innerHTML=`<div class="avis ${niv}">${V.map(x=>`<p>${esc(x.t)}</p>`).join('')}${d.info.map(x=>`<small>${esc(x)}</small>`).join('')}${d.doutes.remboursement?`<small>${esc(d.doutes.remboursement)}</small>`:''}${e?`<small>La feuille additionne avant taxes + TPS + TVQ. Si les taxes et le total sont bons, c’est le montant avant taxes qu’il faut corriger.</small><div class="rang">${tip?`<button type="button" class="btn p" id="bTip">C’était du pourboire : ${argent(tip)} $</button>`:''}<button type="button" class="btn" id="bEcart">Mettre « Avant taxes » à ${argent(Math.round(f.avant*100+e.cents)/100)} $</button></div>`:''}${sug?`<small>Si tout est taxable, un total de ${argent(f.total-(f.pourboire||0))} $ ${f.pourboire?'sans le pourboire ':''}donne : avant taxes ${argent(sug.avant)}, TPS ${argent(sug.tps)}, TVQ ${argent(sug.tvq)}.</small><div class="rang"><button type="button" class="btn" id="bTaxes">Utiliser ces montants</button></div>`:''}</div>`;
   if(sug)$('bTaxes').onclick=()=>{Object.assign(f,sug);for(const k of['avant','tps','tvq']){$('f-'+k).value=argent(f[k]);delete d.doutes[k]}d.calcule=false;rafraichir();chercherDoublons(d)};
+  if($('bTip'))$('bTip').onclick=()=>{f.pourboire=tip;$('f-pourboire').value=argent(tip);delete d.doutes.total;d.calcule=false;rafraichir();chercherDoublons(d)};
   if(e)$('bEcart').onclick=()=>{f.avant=Math.round(f.avant*100+e.cents)/100;$('f-avant').value=argent(f.avant);delete d.doutes.avant;d.calcule=false;rafraichir();chercherDoublons(d)};
   // Doublons
   const B=$('dbl'),x=d.doublons&&d.doublons[0];
   B.innerHTML=d.archive?`<div class="avis dbl"><p>Ce document est déjà archivé.</p><small>${esc(d.archive.nom)}</small><a href="${esc(d.archive.url)}" target="_blank" rel="noopener">Voir dans Drive</a></div>`:x?`<div class="avis dbl"><p>Cette dépense semble déjà inscrite à la ligne ${x.ligne}.</p><small>${x.date?dateFr(x.date)+', ':''}${esc(x.fournisseur)}, ${argent(x.total)} $, ${esc(x.description)}${x.documentArchive?'. Un document est déjà archivé pour cette ligne.':''}</small></div>`:d.verif==='cours'?'<div class="avis"><p>Je vérifie si cette dépense est déjà dans ta feuille…</p></div>':d.verif==='erreur'?'<div class="avis ecart"><p>Je n’ai pas pu vérifier si cette dépense est déjà inscrite.</p><small>${esc(d.verifMsg)}</small><div><button type="button" class="btn" id="bVerif">Vérifier de nouveau</button></div></div>':d.verif==='ok'?'<div class="avis ok"><p>Cette dépense n’est pas encore dans ta feuille.</p></div>':'';
   if($('bVerif'))$('bVerif').onclick=()=>chercherDoublons(d);
+  $('seraP').textContent=f.pourboire&&!pas&&!x?`Dans la feuille, « Avant taxes » sera ${argent((Math.round(f.avant*100)+Math.round(f.pourboire*100))/100)} $, pourboire compris.`:'';
   $('sera').textContent=f.description&&!x?'Description inscrite dans la feuille : '+descFinale(f):'';
   const A=$('actions'),dup=!!x&&!d.archive;
   $('bOk').textContent=d.archive?'Déjà archivé':dup?'Archiver le document seulement':'Valider et enregistrer';$('bOk').disabled=!!d.archive||d.etat==='envoi'||d.verif==='cours';
@@ -637,7 +659,7 @@ function rafraichir(){
 }
 async function chercherDoublons(d){
   const f=d.f,n=d.nD=(d.nD||0)+1,voir=()=>{if(d===actif&&d.etat==='pret')rafraichir()};
-  if(!f||!f.date||!f.fournisseur||f.avant===null||['avant','tps','tvq'].some(k=>Number.isNaN(f[k]))){d.verif='';d.doublons=null;voir();return}
+  if(!f||!f.date||!f.fournisseur||f.avant===null||MONT.some(k=>Number.isNaN(f[k]))){d.verif='';d.doublons=null;voir();return}
   d.verif='cours';d.doublons=null;voir();
   try{
     const r=await api('doublons',{f:pourEnvoi(f),hash:d.hash});if(n!==d.nD)return;
@@ -648,7 +670,7 @@ async function chercherDoublons(d){
   }catch(e){if(n!==d.nD)return;d.verif='erreur';d.verifMsg=e.message}
   voir();
 }
-const pourEnvoi=f=>({date:f.date,fournisseur:f.fournisseur,categorie:f.categorie,description:descFinale(f),avant:f.avant,tps:f.tps||null,tvq:f.tvq||null,numero:f.numero,paiement:f.paiement});
+const pourEnvoi=f=>({date:f.date,fournisseur:f.fournisseur,categorie:f.categorie,description:descFinale(f),avant:Math.round(((f.avant||0)+(f.pourboire||0))*100)/100,etranger:f.original||'',tps:f.tps||null,tvq:f.tvq||null,numero:f.numero,paiement:f.paiement});
 async function chercherTaux(f){
   const s=$('tauxS'),fin=f.date||auj(),deb=new Date(Date.parse(fin)-8*864e5).toISOString().slice(0,10);
   try{const k='FX'+f.devise+'CAD',j=await(await fetch(`https://www.bankofcanada.ca/valet/observations/${k}/json?start_date=${deb}&end_date=${fin}`)).json(),o=j.observations[j.observations.length-1];if(!$('taux')||$('tauxS')!==s)return;if(!$('taux').value)$('taux').value=o[k].v.replace('.',',');s.textContent=`Taux officiel du ${dateFr(o.d)}. Celui de ta carte est souvent un peu plus élevé : utilise ton relevé si tu l’as.`}catch(e){s.textContent='Taux officiel non disponible. Entre celui de ton relevé de carte.'}
@@ -658,8 +680,8 @@ function convertir(d){
   if(f.avant===null||Number.isNaN(f.avant)){toast('Entre d’abord le montant avant taxes.');return}
   const orig=f.total!==null&&!Number.isNaN(f.total)?f.total:f.avant;
   f.original=Math.abs(orig).toFixed(2)+(f.devise==='USD'?' $ US':' €');
-  for(const k of['tps','tvq','total'])if(f[k]!==null)f[k]=Math.round(f[k]*t*100)/100;
-  f.avant=f.total!==null?Math.round((f.total-(f.tps||0)-(f.tvq||0))*100)/100:Math.round(f.avant*t*100)/100;
+  for(const k of['tps','tvq','pourboire','total'])if(f[k]!==null)f[k]=Math.round(f[k]*t*100)/100;
+  f.avant=f.total!==null?Math.round((f.total-(f.tps||0)-(f.tvq||0)-(f.pourboire||0))*100)/100:Math.round(f.avant*t*100)/100;
   d.calcule=false;f.devise='CAD';delete d.doutes.devise;d.info.push(`Converti de ${f.original} au taux de ${String(t).replace('.',',')}.`);dessiner();chercherDoublons(d);
 }
 async function enregistrer(d,_,forcer){
@@ -668,7 +690,7 @@ async function enregistrer(d,_,forcer){
   if(lie&&!f.description)f.description=lie.description;
   if(!f.date)man.push('la date');if(!f.fournisseur)man.push('le fournisseur');if(!f.categorie)man.push('la catégorie');if(!f.description)man.push('la description');if(f.avant===null)man.push('le montant avant taxes');if(f.total===null)man.push('le total');
   if(man.length){toast('Il manque '+man.join(', ')+'.');return}
-  if(['avant','tps','tvq','total'].some(k=>Number.isNaN(f[k]))){toast('Un montant n’est pas valide.');return}
+  if(MONT.some(k=>Number.isNaN(f[k]))){toast('Un montant n’est pas valide.');return}
   if(f.devise!=='CAD'){toast('Convertis d’abord les montants en dollars canadiens.');$('change').scrollIntoView({block:'center'});return}
   if(!lie&&Analyse.verifier(f).some(x=>x.niveau==='ecart')){toast('Corrige l’écart entre les montants avant d’enregistrer.');$('verif').scrollIntoView({block:'center'});return}
   if(f.date>auj()&&!await demander('Date dans le futur','La facture est datée du '+dateFr(f.date)+'. C’est bien ça?','Oui, continuer'))return;
