@@ -408,7 +408,7 @@ return{lire,verifier,taxesDe,montants,dateDe,simple};
 
 </script>
 <script>
-const APP='0.2.1',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const APP='0.2.2',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const garde={lire(k){try{return localStorage.getItem('sandalau-factures-'+k)}catch(e){return null}},mettre(k,v){try{v===null?localStorage.removeItem('sandalau-factures-'+k):localStorage.setItem('sandalau-factures-'+k,v)}catch(e){}}};
 const argent=x=>x===null||x===undefined?'':(x<0?'-':'')+Math.abs(x).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+,)/g,' ');
@@ -452,6 +452,9 @@ $('lien').onsubmit=async e=>{e.preventDefault();const b=e.submitter||$('lien').q
 /* Importation */
 const TYPES={pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',heic:'image/heic',heif:'image/heif'};
 $('bFichier').onclick=()=>$('iFichier').click();$('bPhoto').onclick=()=>$('iPhoto').click();
+// « Prendre une photo » ouvre la caméra seulement sur un téléphone ou une tablette. L'iPad se présente comme un Mac, mais avec un écran tactile.
+const mobile=/iPhone|iPad|iPod|Android/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+$('bPhoto').hidden=!mobile;
 for(const i of['iFichier','iPhoto'])$(i).onchange=e=>{ajouter([...e.target.files]);e.target.value=''};
 let survol=0;
 addEventListener('dragenter',e=>{e.preventDefault();if(cfg){survol++;$('zone').classList.add('sur')}});
