@@ -40,6 +40,7 @@ p{margin:0}
 #tete nav{margin-left:auto;display:flex;gap:4px}
 #tete nav button{min-height:44px;padding:0 14px;border-radius:8px;color:#D3DEE5;font-weight:500}
 #tete nav button[aria-current]{color:var(--or);box-shadow:inset 0 -3px 0 var(--or);border-radius:0}
+#maj{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--ligne)}
 #essai{background:var(--or);color:#122B3A;padding:8px 16px;font-size:14px;font-weight:500}
 main{max-width:1320px;margin:0 auto;padding:16px}
 .btn{min-height:46px;padding:0 18px;border-radius:8px;border:1px solid var(--ligne);background:var(--champ);font-weight:600}
@@ -111,6 +112,7 @@ dialog p{margin-top:8px}
   <div><h1>SANDALAU <span>Factures</span></h1><p>Mes factures, simplement.</p></div>
   <nav aria-label="Sections" hidden><button data-v="factures" aria-current="page">Factures</button><button data-v="historique">Historique</button><button data-v="reglages">Réglages</button></nav>
 </header>
+<div id="maj" hidden><span>Une nouvelle version est prête.</span> <button class="btn" id="bMaj">Mettre à jour</button></div>
 <div id="essai" hidden>Mode essai : les dépenses vont dans une copie. Ta vraie feuille n’est pas touchée.</div>
 <main>
   <section id="accueil" hidden>
@@ -406,7 +408,7 @@ return{lire,verifier,taxesDe,montants,dateDe,simple};
 
 </script>
 <script>
-const APP='0.1.2',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const APP='0.1.3',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const garde={lire(k){try{return localStorage.getItem('sandalau-factures-'+k)}catch(e){return null}},mettre(k,v){try{v===null?localStorage.removeItem('sandalau-factures-'+k):localStorage.setItem('sandalau-factures-'+k,v)}catch(e){}}};
 const argent=x=>x===null||x===undefined?'':(x<0?'-':'')+Math.abs(x).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+,)/g,' ');
@@ -623,7 +625,7 @@ function rafraichir(){
   if(e)$('bEcart').onclick=()=>{f.avant=Math.round(f.avant*100+e.cents)/100;$('f-avant').value=argent(f.avant);delete d.doutes.avant;d.calcule=false;rafraichir();chercherDoublons(d)};
   // Doublons
   const B=$('dbl'),x=d.doublons&&d.doublons[0];
-  B.innerHTML=d.archive?`<div class="avis dbl"><p>Ce document est déjà archivé.</p><small>${esc(d.archive.nom)}</small><a href="${esc(d.archive.url)}" target="_blank" rel="noopener">Voir dans Drive</a></div>`:x?`<div class="avis dbl"><p>Cette dépense semble déjà inscrite à la ligne ${x.ligne}.</p><small>${x.date?dateFr(x.date)+', ':''}${esc(x.fournisseur)}, ${argent(x.total)} $, ${esc(x.description)}${x.documentArchive?'. Un document est déjà archivé pour cette ligne.':''}</small></div>`:d.verif==='cours'?'<div class="avis"><p>Je vérifie si cette dépense est déjà dans ta feuille…</p></div>':d.verif==='erreur'?'<div class="avis ecart"><p>Je n’ai pas pu vérifier si cette dépense est déjà inscrite.</p><div><button type="button" class="btn" id="bVerif">Vérifier de nouveau</button></div></div>':d.verif==='ok'?'<div class="avis ok"><p>Cette dépense n’est pas encore dans ta feuille.</p></div>':'';
+  B.innerHTML=d.archive?`<div class="avis dbl"><p>Ce document est déjà archivé.</p><small>${esc(d.archive.nom)}</small><a href="${esc(d.archive.url)}" target="_blank" rel="noopener">Voir dans Drive</a></div>`:x?`<div class="avis dbl"><p>Cette dépense semble déjà inscrite à la ligne ${x.ligne}.</p><small>${x.date?dateFr(x.date)+', ':''}${esc(x.fournisseur)}, ${argent(x.total)} $, ${esc(x.description)}${x.documentArchive?'. Un document est déjà archivé pour cette ligne.':''}</small></div>`:d.verif==='cours'?'<div class="avis"><p>Je vérifie si cette dépense est déjà dans ta feuille…</p></div>':d.verif==='erreur'?'<div class="avis ecart"><p>Je n’ai pas pu vérifier si cette dépense est déjà inscrite.</p><small>${esc(d.verifMsg)}</small><div><button type="button" class="btn" id="bVerif">Vérifier de nouveau</button></div></div>':d.verif==='ok'?'<div class="avis ok"><p>Cette dépense n’est pas encore dans ta feuille.</p></div>':'';
   if($('bVerif'))$('bVerif').onclick=()=>chercherDoublons(d);
   $('sera').textContent=f.description&&!x?'Description inscrite dans la feuille : '+descFinale(f):'';
   const A=$('actions'),dup=!!x&&!d.archive;
@@ -640,7 +642,7 @@ async function chercherDoublons(d){
     // Jour et mois ambigus : la dépense déjà inscrite indique la bonne date.
     const x=r.doublons[0];
     if(x&&x.date&&d.doutes.date&&(d.choix||[]).length>1){const e=v=>Math.abs(Date.parse(v)-Date.parse(x.date));f.date=d.choix.slice().sort((a,b)=>e(a)-e(b))[0];if(d===actif&&$('f-date'))$('f-date').value=f.date}
-  }catch(e){if(n!==d.nD)return;d.verif='erreur'}
+  }catch(e){if(n!==d.nD)return;d.verif='erreur';d.verifMsg=e.message}
   voir();
 }
 const pourEnvoi=f=>({date:f.date,fournisseur:f.fournisseur,categorie:f.categorie,description:descFinale(f),avant:f.avant,tps:f.tps||null,tvq:f.tvq||null,numero:f.numero,paiement:f.paiement});
@@ -707,6 +709,13 @@ $('rMode').onclick=async()=>{const reel=etat&&etat.mode==='reel';if(!await deman
   try{poserEtat(await api('mode',{mode:reel?'essai':'reel'}));histo=null;for(const d of docs)if(d.etat==='pret'){d.doublons=null;d.archive=null;chercherDoublons(d)}if(actif)dessiner();montrerReglages()}catch(e){toast(e.message)}};
 $('rAdrOk').onclick=async()=>{const a=$('rAdr').value.trim();if(!a){toast('Colle d’abord l’adresse de la feuille.');return}try{poserEtat(await api('feuille',{adresse:a}));$('rAdr').value='';toast('C’est noté. Cette feuille sera utilisée hors du mode essai.');montrerReglages()}catch(e){toast(e.message)}};
 $('rOublier').onclick=async()=>{if(!await demander('Délier cet appareil?','Il faudra entrer de nouveau l’adresse et la clé ici. Tes factures ne sont pas touchées.','Délier'))return;cfg=etat=histo=null;garde.mettre('cfg',null);docs=[];actif=null;dessiner();demarrer()};
+/* Mise à jour : le téléphone garde parfois l'ancienne page en mémoire. */
+async function chercherMaj(){
+  try{const t=await(await fetch('index.html?v='+Date.now(),{cache:'no-store'})).text(),m=/const APP='([\d.]+)'/.exec(t);$('maj').hidden=!m||m[1]===APP}catch(e){}
+}
+$('bMaj').onclick=async()=>{if(docs.some(d=>d.etat!=='fait')&&!await demander('Mettre à jour maintenant?','Les factures pas encore enregistrées quitteront la liste. Il faudra les remettre.','Mettre à jour'))return;docs=[];try{await fetch(location.pathname,{cache:'reload'})}catch(e){}location.replace(location.pathname+'?v='+Date.now())};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)chercherMaj()});
+chercherMaj();
 demarrer();
 </script>
 </body>
