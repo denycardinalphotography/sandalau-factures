@@ -173,7 +173,7 @@ function montants(ligne){
   let m;
   while((m=re.exec(ligne))){
     const av=m.index?ligne[m.index-1]:'';
-    if(/[\d.,]/.test(av)&&!m[1])continue;
+    if(/[\d.,]/.test(av)&&!m[1]&&!/^[\s$]/.test(m[0]))continue;
     if(m[4]==='%'||/^\s*%/.test(ligne.slice(re.lastIndex)))continue;
     if(/^\s*(\/|par\s)?\s*(l|litres?|kg|km)\b/i.test(ligne.slice(re.lastIndex)))continue;
     const v=parseInt(m[2].replace(/\D/g,''),10)+parseInt(m[3],10)/100;
@@ -312,7 +312,7 @@ function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
   }
 
   // Montants
-  let calcule=false;
+  let calcule=false;const autoT={};
   const tous=L.flatMap(l=>montants(l.t));
   let sous=null,tps=null,tvq=null,tot=null,tip=null;
   L.forEach((l,i)=>{
@@ -351,6 +351,12 @@ function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
   // Pourboire lu : s'il n'est pas compris dans le total imprimé, il s'ajoute au total payé.
   if(tip!==null&&tip<=0)tip=null;
   if(tip!==null&&tot!==null&&tient(sous,tps,tvq,tot)){tot=r2(tot+tip);d.total='Total de la facture plus le pourboire, à vérifier'}
+  if(tot===null&&tous.length){
+    const v=tous.map(Math.abs).sort((a,b)=>b-a);
+    const x=tps!==null&&tvq!==null&&v.find(x=>{const k=taxesDe(x);return Math.abs(c(k.tps)-c(Math.abs(tps)))<=2&&Math.abs(c(k.tvq)-c(Math.abs(tvq)))<=2});
+    if(x){tot=x;d.total='Total retrouvé d’après les taxes, à vérifier'}
+    else if(v[0]>0&&v.length>1&&v[0]===v[1]){tot=v[0];d.total='Montant répété sur la facture, à vérifier'}
+  }
   if(sous===null&&tot!==null){
     sous=r2(tot-(tps||0)-(tvq||0)-(tip||0));
     calcule=true;
@@ -391,7 +397,8 @@ function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
   if(!f.description)d.description='À écrire';
   // Repas : ce qui dépasse la facture et les taxes est le pourboire.
   if(/repas/.test(simple(f.categorie))&&!f.remboursement&&f.devise==='CAD'){const p=deduirePourboire(f,calcule);if(p){Object.assign(f,p.f);Object.assign(d,p.doutes);if(!p.doutes.avant)delete d.avant;calcule=false}}
-  return{f,doutes:d,info,choix,calcule,vide:false};
+  if(f.tps===null||f.tvq===null){const p=completer(f,{calcule,taxable:taxes||seTaxe(f)});if(p){Object.assign(f,p.f);Object.assign(d,p.doutes);calcule=calcule||!!p.avant;for(const k of p.auto)autoT[k]=true}}
+  return{f,doutes:d,info,choix,calcule,autoT,taxes,vide:false};
 }
 
 /**
@@ -409,10 +416,30 @@ function deduirePourboire(f,estimer){
   return{f:{avant,pourboire:tip},doutes:est?{avant:'Estimé d’après les taxes',pourboire:'Estimé, à quelques cents près'}:{pourboire:'Calculé : total payé moins la facture et les taxes'}};
 }
 
+/** L'essence et les repas sont toujours taxés au Québec, même quand le reçu ne détaille pas les taxes. */
+const seTaxe=f=>/repas/.test(simple(f.categorie))||/\b(essence|carburant|diesel)\b/.test(simple(f.description));
+/**
+ * Remplit ce qui manque à partir du total payé : TPS, TVQ, puis avant taxes.
+ * Ne touche jamais à une taxe lue ou écrite à la main (`fixe`). Renvoie null si rien ne change.
+ */
+function completer(f,{calcule=false,taxable=false,autoT={},fixe={}}={}){
+  if(f.total===null||[f.total,f.tps,f.tvq,f.pourboire].some(Number.isNaN))return null;
+  const k=taxesDe(f.total-(f.pourboire||0)),n={},doutes={},auto=[],libre=x=>!fixe[x]&&(f[x]===null||autoT[x]),pres=x=>f[x]!==null&&Math.abs(c(f[x])-c(k[x]))<=2;
+  if(taxable&&f.devise==='CAD'){
+    const a=libre('tps'),b=libre('tvq');
+    if(a&&(b||pres('tvq'))){n.tps=k.tps;auto.push('tps')}
+    if(b&&(a||pres('tps'))){n.tvq=k.tvq;auto.push('tvq')}
+    for(const x of auto)doutes[x]='Calculé d’après le total';
+  }
+  const t={...f,...n},av=f.avant===null||calcule;
+  if(av){n.avant=r2(f.total-(t.tps||0)-(t.tvq||0)-(t.pourboire||0));doutes.avant=t.tps||t.tvq?'Calculé : total moins les taxes':'Aucune taxe : égal au total'}
+  return Object.keys(n).length?{f:n,doutes,auto,avant:av}:null;
+}
+
 /** Vérifie que les montants se tiennent. niveau : ok | note | ecart */
 function verifier(f){
   const n=k=>f[k]===null||f[k]===undefined?0:f[k],res=[];
-  if(f.avant===null||f.total===null)return[{niveau:'ecart',t:'Il manque le montant avant taxes ou le total.'}];
+  if(f.avant===null||f.total===null)return[{niveau:'ecart',t:f.total===null?'Entre le total payé : le reste se calcule tout seul.':'Il manque le montant avant taxes.'}];
   const e=c(f.total)-c(n('avant'))-c(n('tps'))-c(n('tvq'))-c(n('pourboire'));
   if(e)res.push({niveau:'ecart',cents:e,t:'Écart de '+(Math.abs(e)/100).toFixed(2).replace('.',',')+' $ entre le total et la somme des montants.'});
   const T=f.avant*.05,Q=f.avant*.09975,tol=.03;
@@ -426,12 +453,12 @@ function verifier(f){
   if(!res.length)res.push({niveau:'ok',t:'Les montants concordent : TPS 5 %, TVQ 9,975 %.'});
   return res;
 }
-return{lire,verifier,taxesDe,deduirePourboire,montants,dateDe,simple};
+return{lire,verifier,taxesDe,deduirePourboire,completer,seTaxe,montants,dateDe,simple};
 })();
 
 </script>
 <script>
-const APP='0.3.1',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const APP='0.3.2',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const garde={lire(k){try{return localStorage.getItem('sandalau-factures-'+k)}catch(e){return null}},mettre(k,v){try{v===null?localStorage.removeItem('sandalau-factures-'+k):localStorage.setItem('sandalau-factures-'+k,v)}catch(e){}}};
 const argent=x=>x===null||x===undefined?'':(x<0?'-':'')+Math.abs(x).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+,)/g,' ');
@@ -548,7 +575,7 @@ async function lireDoc(d){
   if(envoi)texte=(await api('lire',envoi)).texte;
   d.texte=texte;
   const r=Analyse.lire(texte,{fournisseurs:etat.fournisseurs,categories:etat.categories,auj:auj(),nomFichier:d.nom});
-  d.f={...videF(),...r.f};if(!d.f.devise)d.f.devise='CAD';d.doutes=r.doutes;d.info=r.info;d.choix=r.choix||[];d.calcule=!!r.calcule;d.tipAuto=!!r.doutes.pourboire;
+  d.f={...videF(),...r.f};if(!d.f.devise)d.f.devise='CAD';d.doutes=r.doutes;d.info=r.info;d.choix=r.choix||[];d.calcule=!!r.calcule;d.autoT=r.autoT||{};d.man={};d.taxes=!!r.taxes;d.tipAuto=!!r.doutes.pourboire;
   if(r.vide)d.panne='Aucun texte n’a été reconnu sur ce document. Remplis les cases à la main.';
 }
 /** Remet les morceaux de texte d'un PDF en lignes, de haut en bas et de gauche à droite. */
@@ -622,15 +649,24 @@ function dessiner(){
       d.forcer=false;
       // Tant que « Avant taxes » est calculé par l'application, il suit les taxes et le total.
       if(k==='avant')d.calcule=false;
-      else if(k==='pourboire'){d.tipAuto=false;poserPourboire(d,f.pourboire)}
-      else if(d.calcule&&argentK&&f.total!==null&&![f.total,f.tps,f.tvq].some(Number.isNaN)){f.avant=Math.round((f.total-(f.tps||0)-(f.tvq||0)-(f.pourboire||0))*100)/100;$('f-avant').value=argent(f.avant);d.doutes.avant='Calculé : total moins les taxes'}
+      else if(k==='pourboire'){d.tipAuto=false;if(d.autoT&&d.autoT.tps&&d.autoT.tvq)depuisTotal(d);else poserPourboire(d,f.pourboire)}
+      else if(argentK){if(k==='tps'||k==='tvq'){(d.man=d.man||{})[k]=true;if(d.autoT)delete d.autoT[k]}depuisTotal(d,k)}
       rafraichir();if(['date','fournisseur','numero','avant','tps','tvq','pourboire'].includes(k)){clearTimeout(d.tD);d.tD=setTimeout(()=>chercherDoublons(d),700)}};
-    i.oninput=poser;if(k==='pourboire')i.addEventListener('focus',()=>{d.baseP={avant:f.avant,total:f.total,pourboire:f.pourboire}});if(argentK)remplacer(i);if(argentK)i.onblur=()=>{if(f[k]!==null&&!isNaN(f[k]))i.value=argent(f[k]);if(k!=='pourboire')pourboireAuto(d)};if(k==='categorie')i.addEventListener('change',()=>pourboireAuto(d));
+    i.oninput=poser;if(k==='pourboire')i.addEventListener('focus',()=>{d.baseP={avant:f.avant,total:f.total,pourboire:f.pourboire}});if(argentK)remplacer(i);if(argentK)i.onblur=()=>{if(f[k]!==null&&!isNaN(f[k]))i.value=argent(f[k]);if(k!=='pourboire')pourboireAuto(d)};if(k==='categorie'||k==='description'||k==='fournisseur')i.addEventListener('change',()=>{if(depuisTotal(d)){rafraichir();chercherDoublons(d)}if(k==='categorie')pourboireAuto(d)});
   }
   $('sens').querySelectorAll('button').forEach(b=>b.onclick=()=>{const s=+b.dataset.s;for(const k of MONT)if(f[k]){f[k]=s*Math.abs(f[k]);$('f-'+k).value=argent(f[k])}f.remboursement=s<0;delete d.doutes.remboursement;rafraichir();chercherDoublons(d)});
   $('bRetirer').onclick=()=>retirer(d);if($('bRelire'))$('bRelire').onclick=()=>{d.panne='';d.vues=[];d.etat='attente';dessiner();traiter()};
   $('fiche').onsubmit=e=>{e.preventDefault();enregistrer(d,true)};
   rafraichir();
+}
+/** Dès que le total payé est connu, l'application calcule ce qui manque. `saisi` est la case où Denis est en train d'écrire. */
+function depuisTotal(d,saisi){
+  const f=d.f,p=Analyse.completer(f,{calcule:d.calcule,taxable:d.taxes||Analyse.seTaxe(f),autoT:d.autoT,fixe:d.man});
+  if(!p)return false;
+  Object.assign(f,p.f);Object.assign(d.doutes,p.doutes);if(p.avant)d.calcule=true;
+  d.autoT=d.autoT||{};for(const k of p.auto)d.autoT[k]=true;
+  for(const k in p.f)if(k!==saisi&&$('f-'+k))$('f-'+k).value=argent(f[k]);
+  return true;
 }
 /** Repas : le pourboire suit le total payé tant que Denis ne l'a pas écrit lui-même. */
 function pourboireAuto(d){
@@ -669,13 +705,13 @@ function rafraichir(){
   // Concordance
   const pas=MONT.some(k=>Number.isNaN(f[k])),V=pas?[{niveau:'ecart',t:'Un montant n’est pas valide.'}]:Analyse.verifier(f),e=V.find(x=>x.cents),niv=V.some(x=>x.niveau==='ecart')?'ecart':V[0].niveau;
   // Proposition de taxes, seulement si la facture en mentionne et que les montants affichés ne concordent pas.
-  let sug=null;if(!pas&&f.total&&f.devise==='CAD'&&(f.tps||f.tvq||d.doutes.tps||d.doutes.tvq)&&niv!=='ok'){const p=Analyse.taxesDe(f.total-(f.pourboire||0));if(Math.abs((f.tps||0)-p.tps)>.021||Math.abs((f.tvq||0)-p.tvq)>.021)sug=p}
+  let sug=null;if(!pas&&f.total&&f.devise==='CAD'&&!/^(Assurances|Frais bancaires)/.test(f.categorie)&&niv!=='ok'){const p=Analyse.taxesDe(f.total-(f.pourboire||0));if(Math.abs((f.tps||0)-p.tps)>.021||Math.abs((f.tvq||0)-p.tvq)>.021)sug=p}
   // Écart qui ressemble à un pourboire : le total payé dépasse la facture.
   const tip=e&&e.cents*(f.total<0?-1:1)>0&&!f.pourboire&&!/^(Essence|Logiciels|Assurances|Frais|Téléphone)/.test(f.categorie)?e.cents/100:0;
   document.querySelector('#fiche .champs').classList.toggle('repas',/repas/i.test(f.categorie)||!!f.pourboire);
   if(tip)sug=null;
   $('verif').innerHTML=`<div class="avis ${niv}">${V.map(x=>`<p>${esc(x.t)}</p>`).join('')}${d.info.map(x=>`<small>${esc(x)}</small>`).join('')}${d.doutes.remboursement?`<small>${esc(d.doutes.remboursement)}</small>`:''}${e?`<small>La feuille additionne avant taxes + TPS + TVQ. Si les taxes et le total sont bons, c’est le montant avant taxes qu’il faut corriger.</small><div class="rang">${tip?`<button type="button" class="btn p" id="bTip">C’était du pourboire : ${argent(tip)} $</button>`:''}<button type="button" class="btn" id="bEcart">Mettre « Avant taxes » à ${argent(Math.round(f.avant*100+e.cents)/100)} $</button></div>`:''}${sug?`<small>Si tout est taxable, un total de ${argent(f.total-(f.pourboire||0))} $ ${f.pourboire?'sans le pourboire ':''}donne : avant taxes ${argent(sug.avant)}, TPS ${argent(sug.tps)}, TVQ ${argent(sug.tvq)}.</small><div class="rang"><button type="button" class="btn" id="bTaxes">Utiliser ces montants</button></div>`:''}</div>`;
-  if(sug)$('bTaxes').onclick=()=>{Object.assign(f,sug);for(const k of['avant','tps','tvq']){$('f-'+k).value=argent(f[k]);delete d.doutes[k]}d.calcule=false;rafraichir();chercherDoublons(d)};
+  if(sug)$('bTaxes').onclick=()=>{Object.assign(f,sug);for(const k of['avant','tps','tvq']){$('f-'+k).value=argent(f[k]);delete d.doutes[k]}d.man={tps:true,tvq:true};d.autoT={};d.calcule=false;rafraichir();chercherDoublons(d)};
   if($('bTip'))$('bTip').onclick=()=>{f.pourboire=tip;$('f-pourboire').value=argent(tip);delete d.doutes.total;d.calcule=false;rafraichir();chercherDoublons(d)};
   if(e)$('bEcart').onclick=()=>{f.avant=Math.round(f.avant*100+e.cents)/100;$('f-avant').value=argent(f.avant);delete d.doutes.avant;d.calcule=false;rafraichir();chercherDoublons(d)};
   // Doublons
