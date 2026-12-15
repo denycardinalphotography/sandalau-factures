@@ -73,6 +73,7 @@ main{max-width:1320px;margin:0 auto;padding:16px}
 .ch .m{text-align:right;font-variant-numeric:tabular-nums}
 .ch em{display:none;font-style:normal;font-size:13px;color:var(--doute);margin-top:3px}
 .ch.doute em{display:block}.ch.doute input,.ch.doute select{border-color:var(--or);border-width:2px}
+#dateAide{margin-top:-6px;font-size:14px;color:var(--doux);order:0}#dateAide .rang{margin-top:6px}#dateAide .btn{min-height:42px}
 .seg{display:flex;border:1px solid var(--ligne);border-radius:8px;overflow:hidden}
 .seg button{flex:1;min-height:44px;background:var(--champ);padding:0 12px}
 .seg button[aria-pressed=true]{background:var(--or);color:#122B3A;font-weight:600}
@@ -195,7 +196,7 @@ function dateDe(l,auj){
     x.push(iso(an(y),b,a),iso(an(y),a,b));
     if(y.length===2)x.push(iso(2000+a,b,+y));
     const ok=[...new Set(x.filter(Boolean))].filter(v=>v<=auj&&v>=iso(+auj.slice(0,4)-2,1,1)).sort();
-    if(ok.length)return{v:ok[ok.length-1],sur:ok.length===1};
+    if(ok.length)return{v:ok[ok.length-1],sur:ok.length===1,choix:ok,ordre:[iso(an(y),b,a),iso(an(y),a,b)]};
   }
   return null;
 }
@@ -235,7 +236,15 @@ function parCalcul(tous){
 
 const MOTSCLES=[[/essence|carburant|litres?\b|fuel|gasoline|stationnement|parking|peage|horodateur/,/essence|deplacement/],[/restaurant|pourboire|cafe\b|table\b|serveur|menu/,/repas/],[/abonnement|subscription|licen[cs]e|logiciel|software/,/logiciel/],[/hydro|internet|cellulaire|mobile|forfait/,/telephone|internet/],[/objectif|lentille|lens|camera|trepied|tripod|nikon|olympus|pentax|godox/,/photo/],[/vidange|pneus?|mecanique|freins?/,/vehicule/],[/assurance|insurance/,/assurance/],[/papeterie|encre|toner|timbre|bureau/,/bureau/],[/formation|cours en ligne/,/formation/]];
 
-function lire(texte,{fournisseurs={},categories=[],auj}){
+/** Ordre jour-mois (0) ou mois-jour (1) utilisé par le document, si une autre date le révèle; sinon -1. */
+function ordreDates(L){
+  const o=new Set();
+  for(const l of L)for(const m of l.s.matchAll(/(?:^|[^\d\-/.])(\d{1,2})([-/.])(\d{1,2})\2(20\d{2}|\d{2})(?![\d\-/.])/g)){const a=+m[1],b=+m[3];if(a>12&&a<32&&b<13&&m[4].length===4)o.add(0);if(b>12&&b<32&&a<13)o.add(1)}
+  return o.size===1?[...o][0]:-1;
+}
+function dateDuNom(n){const m=/(?:^|\D)(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?!\d)/.exec(n||'');return m&&+m[2]<13?iso(+m[1],+m[2],+m[3]):null}
+
+function lire(texte,{fournisseurs={},categories=[],auj,nomFichier=''}){
   const L=String(texte||'').split(/\r?\n/).map(t=>({t:t.replace(/\t/g,' '),s:simple(t)})).filter(l=>l.t.trim());
   const tout=L.map(l=>l.s).join('\n'),toutMots=' '+mots(texte)+' ';
   const f={date:'',fournisseur:'',numero:'',description:'',categorie:'',avant:null,tps:null,tvq:null,total:null,devise:'',paiement:''},d={},info=[];
@@ -246,7 +255,14 @@ function lire(texte,{fournisseurs={},categories=[],auj}){
   let dt=null;
   for(let i=0;i<L.length&&!dt;i++)if(/\bdate|factur[ee] le|emis|issued|paid on|paye le/.test(L[i].s)&&!ex.test(L[i].s))dt=dateDe(L[i].t,auj)||(L[i+1]&&!ex.test(L[i+1].s)&&dateDe(L[i+1].t,auj));
   for(let i=0;i<L.length&&!dt;i++)if(!ex.test(L[i].s))dt=dateDe(L[i].t,auj);
-  if(dt){f.date=dt.v;if(!dt.sur)d.date='Jour et mois à vérifier';else if(dt.v>auj)d.date='Cette date est dans le futur'}else d.date='Date non lue';
+  const duNom=dateDuNom(nomFichier);let choix=[];
+  if(dt&&!dt.sur){
+    const o=ordreDates(L);
+    if(o>=0&&dt.choix.includes(dt.ordre[o]))dt={v:dt.ordre[o],sur:true};
+    else if(dt.choix.includes(duNom))dt={v:duNom,sur:true};
+    else choix=dt.choix.slice();
+  }
+  if(dt){f.date=dt.v;if(!dt.sur)d.date='Le jour et le mois peuvent être inversés. Choisis la bonne date :';else if(dt.v>auj)d.date='Cette date est dans le futur'}else d.date='Date non lue';
 
   // Fournisseur : d'abord ceux déjà connus
   let best=null;
@@ -343,7 +359,7 @@ function lire(texte,{fournisseurs={},categories=[],auj}){
   if(h&&h.desc)f.description=f.remboursement?'Remboursement — '+h.desc:h.desc;
   else if(f.remboursement)f.description='Remboursement';
   if(!f.description)d.description='À écrire';
-  return{f,doutes:d,info,vide:false};
+  return{f,doutes:d,info,choix,vide:false};
 }
 
 /** Vérifie que les montants se tiennent. niveau : ok | note | ecart */
@@ -368,7 +384,7 @@ return{lire,verifier,montants,dateDe,simple};
 
 </script>
 <script>
-const APP='0.1',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const APP='0.1.1',$=id=>document.getElementById(id),CDN='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const garde={lire(k){try{return localStorage.getItem('sandalau-factures-'+k)}catch(e){return null}},mettre(k,v){try{v===null?localStorage.removeItem('sandalau-factures-'+k):localStorage.setItem('sandalau-factures-'+k,v)}catch(e){}}};
 const argent=x=>x===null||x===undefined?'':(x<0?'-':'')+Math.abs(x).toFixed(2).replace('.',',').replace(/\B(?=(\d{3})+,)/g,' ');
@@ -480,8 +496,8 @@ async function lireDoc(d){
   }
   if(envoi)texte=(await api('lire',envoi)).texte;
   d.texte=texte;
-  const r=Analyse.lire(texte,{fournisseurs:etat.fournisseurs,categories:etat.categories,auj:auj()});
-  d.f={...videF(),...r.f};if(!d.f.devise)d.f.devise='CAD';d.doutes=r.doutes;d.info=r.info;
+  const r=Analyse.lire(texte,{fournisseurs:etat.fournisseurs,categories:etat.categories,auj:auj(),nomFichier:d.nom});
+  d.f={...videF(),...r.f};if(!d.f.devise)d.f.devise='CAD';d.doutes=r.doutes;d.info=r.info;d.choix=r.choix||[];
   if(r.vide)d.panne='Aucun texte n’a été reconnu sur ce document. Remplis les cases à la main.';
 }
 /** Remet les morceaux de texte d'un PDF en lignes, de haut en bas et de gauche à droite. */
@@ -524,6 +540,7 @@ function dessiner(){
     <div class="champs">
       ${ch('date','Date de la facture','d',`<input id="f-date" type="date" value="${esc(f.date)}">`)}
       ${ch('numero','Numéro de facture','d',`<input id="f-numero" autocomplete="off" value="${esc(f.numero)}">`)}
+      <div class="ch" id="dateAide"></div>
       ${ch('fournisseur','Fournisseur','',`<input id="f-fournisseur" list="dlF" autocomplete="off" value="${esc(f.fournisseur)}">`)}
       ${ch('categorie','Catégorie','',`<select id="f-categorie"><option value="">Choisir…</option>${(etat?etat.categories:[]).map(c=>`<option${c===f.categorie?' selected':''}>${esc(c)}</option>`).join('')}</select>`)}
       ${ch('description','Description','',`<input id="f-description" autocomplete="off" value="${esc(f.description)}">`)}
@@ -552,8 +569,11 @@ async function retirer(d){if(d.etat!=='attente'&&!await demander('Retirer ce doc
 const descFinale=f=>{let s=f.description;const p=[];if(f.original)p.push(f.original);if(f.numero&&!Analyse.simple(s).includes(Analyse.simple(f.numero)))p.push('facture '+f.numero);return s+(p.length?` (${p.join(', ')})`:'')};
 function rafraichir(){
   const d=actif,f=d.f;if(!$('fiche'))return;
-  document.querySelectorAll('#fiche .champs .ch').forEach(l=>{const m=d.doutes[l.dataset.k]||(Number.isNaN(f[l.dataset.k])?'Montant non valide':'');l.classList.toggle('doute',!!m);l.querySelector('em').textContent=m});
+  document.querySelectorAll('#fiche .champs .ch[data-k]').forEach(l=>{const m=d.doutes[l.dataset.k]||(Number.isNaN(f[l.dataset.k])?'Montant non valide':'');l.classList.toggle('doute',!!m);l.querySelector('em').textContent=m});
   $('sens').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',(+b.dataset.s<0)===!!f.remboursement));
+  const H=$('dateAide'),ch=(d.choix||[]).length>1;
+  H.innerHTML=ch?`<div class="rang">${d.choix.map(x=>`<button type="button" class="btn${x===f.date?' p':''}" data-x="${x}" aria-pressed="${x===f.date}">${dateFr(x)}</button>`).join('')}</div>`:/^\d{4}-\d\d-\d\d$/.test(f.date)?esc(dateFr(f.date)):'';
+  H.querySelectorAll('button').forEach(b=>b.onclick=()=>{f.date=b.dataset.x;$('f-date').value=f.date;delete d.doutes.date;rafraichir();chercherDoublons(d)});
   // Devise étrangère
   const C=$('change');
   if(f.devise!=='CAD'){if(!C.firstChild||C.dataset.d!==f.devise+f.date){C.dataset.d=f.devise+f.date;C.innerHTML=`<div class="avis dbl"><p>Cette facture est en ${f.devise}. Ta feuille est en dollars canadiens.</p><label class="ch"><span>Taux de change (1 ${f.devise} = ? $ CA)</span><input id="taux" inputmode="decimal" autocomplete="off"></label><small id="tauxS">Recherche du taux de la Banque du Canada…</small><div class="rang"><button type="button" class="btn p" id="bConv">Convertir en $ CA</button></div></div>`;chercherTaux(f);$('bConv').onclick=()=>convertir(d)}}else{C.innerHTML='';C.dataset.d=''}
@@ -563,16 +583,25 @@ function rafraichir(){
   if(e)$('bEcart').onclick=()=>{f.avant=Math.round(f.avant*100+e.cents)/100;$('f-avant').value=argent(f.avant);delete d.doutes.avant;rafraichir();chercherDoublons(d)};
   // Doublons
   const B=$('dbl'),x=d.doublons&&d.doublons[0];
-  B.innerHTML=d.archive?`<div class="avis dbl"><p>Ce document est déjà archivé.</p><small>${esc(d.archive.nom)}</small><a href="${esc(d.archive.url)}" target="_blank" rel="noopener">Voir dans Drive</a></div>`:x?`<div class="avis dbl"><p>Cette dépense semble déjà inscrite à la ligne ${x.ligne}.</p><small>${x.date?dateFr(x.date)+', ':''}${esc(x.fournisseur)}, ${argent(x.total)} $, ${esc(x.description)}${x.documentArchive?'. Un document est déjà archivé pour cette ligne.':''}</small></div>`:'';
-  $('sera').textContent=f.description||f.numero||f.original?'Description inscrite dans la feuille : '+descFinale(f):'';
+  B.innerHTML=d.archive?`<div class="avis dbl"><p>Ce document est déjà archivé.</p><small>${esc(d.archive.nom)}</small><a href="${esc(d.archive.url)}" target="_blank" rel="noopener">Voir dans Drive</a></div>`:x?`<div class="avis dbl"><p>Cette dépense semble déjà inscrite à la ligne ${x.ligne}.</p><small>${x.date?dateFr(x.date)+', ':''}${esc(x.fournisseur)}, ${argent(x.total)} $, ${esc(x.description)}${x.documentArchive?'. Un document est déjà archivé pour cette ligne.':''}</small></div>`:d.verif==='cours'?'<div class="avis"><p>Je vérifie si cette dépense est déjà dans ta feuille…</p></div>':d.verif==='erreur'?'<div class="avis ecart"><p>Je n’ai pas pu vérifier si cette dépense est déjà inscrite.</p><div><button type="button" class="btn" id="bVerif">Vérifier de nouveau</button></div></div>':d.verif==='ok'?'<div class="avis ok"><p>Cette dépense n’est pas encore dans ta feuille.</p></div>':'';
+  if($('bVerif'))$('bVerif').onclick=()=>chercherDoublons(d);
+  $('sera').textContent=f.description&&!x?'Description inscrite dans la feuille : '+descFinale(f):'';
   const A=$('actions'),dup=!!x&&!d.archive;
-  $('bOk').textContent=d.archive?'Déjà archivé':dup?'Archiver le document seulement':'Valider et enregistrer';$('bOk').disabled=!!d.archive||d.etat==='envoi';
+  $('bOk').textContent=d.archive?'Déjà archivé':dup?'Archiver le document seulement':'Valider et enregistrer';$('bOk').disabled=!!d.archive||d.etat==='envoi'||d.verif==='cours';
   let q=$('bQuand');if(dup&&!q){q=document.createElement('button');q.type='button';q.id='bQuand';q.className='btn l';q.textContent='C’est une autre dépense : l’inscrire';q.onclick=()=>enregistrer(d,true,true);A.append(q)}else if(!dup&&q)q.remove();
 }
 async function chercherDoublons(d){
-  const f=d.f;if(!f||!f.date||!f.fournisseur||f.avant===null||['avant','tps','tvq'].some(k=>Number.isNaN(f[k])))return;
-  const n=d.nD=(d.nD||0)+1;
-  try{const r=await api('doublons',{f:pourEnvoi(f),hash:d.hash});if(n!==d.nD)return;d.doublons=r.doublons;d.archive=r.archive;if(d===actif&&d.etat==='pret')rafraichir()}catch(e){}
+  const f=d.f,n=d.nD=(d.nD||0)+1,voir=()=>{if(d===actif&&d.etat==='pret')rafraichir()};
+  if(!f||!f.date||!f.fournisseur||f.avant===null||['avant','tps','tvq'].some(k=>Number.isNaN(f[k]))){d.verif='';d.doublons=null;voir();return}
+  d.verif='cours';d.doublons=null;voir();
+  try{
+    const r=await api('doublons',{f:pourEnvoi(f),hash:d.hash});if(n!==d.nD)return;
+    d.doublons=r.doublons;d.archive=r.archive;d.verif='ok';
+    // Jour et mois ambigus : la dépense déjà inscrite indique la bonne date.
+    const x=r.doublons[0];
+    if(x&&x.date&&d.doutes.date&&(d.choix||[]).length>1){const e=v=>Math.abs(Date.parse(v)-Date.parse(x.date));f.date=d.choix.slice().sort((a,b)=>e(a)-e(b))[0];if(d===actif&&$('f-date'))$('f-date').value=f.date}
+  }catch(e){if(n!==d.nD)return;d.verif='erreur'}
+  voir();
 }
 const pourEnvoi=f=>({date:f.date,fournisseur:f.fournisseur,categorie:f.categorie,description:descFinale(f),avant:f.avant,tps:f.tps||null,tvq:f.tvq||null,numero:f.numero,paiement:f.paiement});
 async function chercherTaux(f){
@@ -589,13 +618,13 @@ function convertir(d){
   f.devise='CAD';delete d.doutes.devise;d.info.push(`Converti de ${f.original} au taux de ${String(t).replace('.',',')}.`);dessiner();chercherDoublons(d);
 }
 async function enregistrer(d,_,forcer){
-  const f=d.f,man=[];
+  const f=d.f,man=[],lie=!forcer&&d.doublons&&d.doublons[0];
   if(d.etat!=='pret'||d.archive)return;
+  if(lie&&!f.description)f.description=lie.description;
   if(!f.date)man.push('la date');if(!f.fournisseur)man.push('le fournisseur');if(!f.categorie)man.push('la catégorie');if(!f.description)man.push('la description');if(f.avant===null)man.push('le montant avant taxes');if(f.total===null)man.push('le total');
   if(man.length){toast('Il manque '+man.join(', ')+'.');return}
   if(['avant','tps','tvq','total'].some(k=>Number.isNaN(f[k]))){toast('Un montant n’est pas valide.');return}
   if(f.devise!=='CAD'){toast('Convertis d’abord les montants en dollars canadiens.');$('change').scrollIntoView({block:'center'});return}
-  const lie=!forcer&&d.doublons&&d.doublons[0];
   if(!lie&&Analyse.verifier(f).some(x=>x.niveau==='ecart')){toast('Corrige l’écart entre les montants avant d’enregistrer.');$('verif').scrollIntoView({block:'center'});return}
   if(f.date>auj()&&!await demander('Date dans le futur','La facture est datée du '+dateFr(f.date)+'. C’est bien ça?','Oui, continuer'))return;
   if(d.etat!=='pret')return;
